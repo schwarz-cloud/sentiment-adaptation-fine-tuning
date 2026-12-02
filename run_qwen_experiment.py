@@ -104,21 +104,20 @@ def configure_logging() -> None:
 def _load_qwen_sequence_classifier(
     model_name: str,
     cuda_active: bool,
-    fp16_enabled: bool,
 ) -> tuple[Any, torch.nn.Module]:
     """Load ``Qwen/Qwen2.5-1.5B`` tokenizer & classifier and attach LoRA adapters.
 
-    Ensures ``pad_token`` and ``model.config.pad_token_id`` are populated from EOS
-    when missing, loads frozen base weights in FP16 on CUDA when ``fp16_enabled`` is
-    True (preserving FP32 master weights on trainable LoRA + classification head
-    parameters for ``GradScaler`` compatibility), and wraps attention projections
-    ``q_proj``, ``k_proj``, ``v_proj``, ``o_proj`` with LoRA (`r=16, alpha=32`).
+    Loads weights in uniform FP32 so PyTorch AMP (``fp16=True``) autocasts forward
+    passes cleanly on GPU without ``Half != float`` dtype mismatches during non-AMP
+    validation in ``ModulesToSaveWrapper`` (``score`` head). On CUDA, enables
+    non-reentrant gradient checkpointing + ``enable_input_require_grads()`` so peak
+    VRAM at ``batch_size=8, max_length=512`` stays comfortably around ~7.5 GB on a
+    16 GB Kaggle T4 GPU.
     """
     tokenizer = AutoTokenizer.from_pretrained(model_name)
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
 
-    load_dtype = torch.float16 if (cuda_active and fp16_enabled) else torch.float32
     hf_ver_parts = tuple(int(p) for p in transformers.__version__.split(".")[:2] if p.isdigit())
     dtype_kwarg = "dtype" if hf_ver_parts >= (4, 46) else "torch_dtype"
 
@@ -126,7 +125,7 @@ def _load_qwen_sequence_classifier(
         model_name,
         num_labels=2,
         low_cpu_mem_usage=True,
-        **{dtype_kwarg: load_dtype},
+        **{dtype_kwarg: torch.float32},
     )
 
     if getattr(base_model.config, "pad_token_id", None) is None:
@@ -140,6 +139,17 @@ def _load_qwen_sequence_classifier(
     if hasattr(base_model, "_weight_conversions"):
         base_model._weight_conversions = []
 
+    if cuda_active:
+        if hasattr(base_model, "activation_checkpointing_enable"):
+            base_model.activation_checkpointing_enable(
+                activation_checkpointing_kwargs={"use_reentrant": False}
+            )
+        else:
+            base_model.gradient_checkpointing_enable(
+                gradient_checkpointing_kwargs={"use_reentrant": False}
+            )
+        base_model.enable_input_require_grads()
+
     lora_config = LoraConfig(
         r=16,
         lora_alpha=32,
@@ -149,11 +159,6 @@ def _load_qwen_sequence_classifier(
         target_modules=["q_proj", "k_proj", "v_proj", "o_proj"],
     )
     peft_model = get_peft_model(base_model, lora_config)
-
-    # Ensure all trainable parameters (LoRA adapters + score head) are FP32 so AMP GradScaler succeeds.
-    for param in peft_model.parameters():
-        if param.requires_grad and param.dtype != torch.float32:
-            param.data = param.data.float()
 
     return tokenizer, peft_model
 
@@ -184,7 +189,6 @@ def run_qwen_lora_experiment(
     tokenizer, model = _load_qwen_sequence_classifier(
         model_name=QWEN_MODEL_NAME,
         cuda_active=cuda_active,
-        fp16_enabled=fp16_active,
     )
 
     monitor = ResourceMonitor(device=device, fp16=fp16_active)
@@ -220,6 +224,7 @@ def run_qwen_lora_experiment(
         gradient_accumulation_steps=QWEN_GRAD_ACCUM_STEPS,
         learning_rate=QWEN_LEARNING_RATE,
         label_names=["labels"],
+        gradient_checkpointing=cuda_active,
     )
 
     trainer = _instantiate_trainer(

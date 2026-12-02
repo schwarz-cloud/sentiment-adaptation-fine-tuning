@@ -188,6 +188,7 @@ def _build_training_arguments(
     gradient_accumulation_steps: int = 1,
     learning_rate: float | None = None,
     label_names: list[str] | None = None,
+    gradient_checkpointing: bool = False,
 ) -> TrainingArguments:
     """Construct ``TrainingArguments`` compatibly across Transformers v4.x and v5.x."""
     ta_params = inspect.signature(TrainingArguments.__init__).parameters
@@ -218,12 +219,22 @@ def _build_training_arguments(
         "metric_for_best_model": "f1",
         "greater_is_better": True,
         "fp16": bool(config.fp16 and cuda_active),
-        "logging_strategy": "epoch",
+        "logging_strategy": "steps" if not config.smoke_test else "epoch",
+        "logging_steps": 50,
         "seed": config.seed,
         "data_seed": config.seed,
         "report_to": "none",
         "dataloader_pin_memory": cuda_active,
     }
+    if gradient_checkpointing:
+        if "activation_checkpointing" in ta_params:
+            kwargs["activation_checkpointing"] = True
+            if "activation_checkpointing_kwargs" in ta_params:
+                kwargs["activation_checkpointing_kwargs"] = {"use_reentrant": False}
+        elif "gradient_checkpointing" in ta_params:
+            kwargs["gradient_checkpointing"] = True
+            if "gradient_checkpointing_kwargs" in ta_params:
+                kwargs["gradient_checkpointing_kwargs"] = {"use_reentrant": False}
     if label_names is not None and "label_names" in ta_params:
         kwargs["label_names"] = label_names
 
