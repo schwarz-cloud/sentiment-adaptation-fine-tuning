@@ -27,6 +27,11 @@ import torch
 import transformers
 from transformers import set_seed as hf_set_seed
 
+try:
+    import peft
+except ImportError:  # pragma: no cover
+    peft = None  # type: ignore[assignment]
+
 
 @dataclass
 class ExperimentConfig:
@@ -145,6 +150,7 @@ def log_environment_metadata(output_dir: str | Path) -> dict[str, Any]:
         "pytorch_version": torch.__version__,
         "transformers_version": transformers.__version__,
         "datasets_version": datasets.__version__,
+        "peft_version": getattr(peft, "__version__", None),
         "scikit_learn_version": sklearn.__version__,
         "accelerate_version": accelerate.__version__,
         "numpy_version": np.__version__,

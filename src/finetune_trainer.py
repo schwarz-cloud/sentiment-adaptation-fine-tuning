@@ -183,21 +183,32 @@ def _build_training_arguments(
     config: ExperimentConfig,
     num_train_examples: int,
     cuda_active: bool,
+    per_device_train_batch_size: int | None = None,
+    per_device_eval_batch_size: int | None = None,
+    gradient_accumulation_steps: int = 1,
+    learning_rate: float | None = None,
+    label_names: list[str] | None = None,
 ) -> TrainingArguments:
     """Construct ``TrainingArguments`` compatibly across Transformers v4.x and v5.x."""
     ta_params = inspect.signature(TrainingArguments.__init__).parameters
     eval_key = "eval_strategy" if "eval_strategy" in ta_params else "evaluation_strategy"
 
-    steps_per_epoch = max(1, math.ceil(num_train_examples / config.batch_size))
+    train_bs = per_device_train_batch_size or config.batch_size
+    eval_bs = per_device_eval_batch_size or config.batch_size
+    lr = learning_rate if learning_rate is not None else config.learning_rate
+
+    micro_batches_per_epoch = max(1, math.ceil(num_train_examples / train_bs))
+    steps_per_epoch = max(1, math.ceil(micro_batches_per_epoch / gradient_accumulation_steps))
     total_steps = steps_per_epoch * config.epochs
     warmup_steps = int(round(total_steps * config.warmup_ratio))
 
     kwargs: dict[str, Any] = {
         "output_dir": str(tmp_checkpoint_dir),
         "num_train_epochs": config.epochs,
-        "per_device_train_batch_size": config.batch_size,
-        "per_device_eval_batch_size": config.batch_size,
-        "learning_rate": config.learning_rate,
+        "per_device_train_batch_size": train_bs,
+        "per_device_eval_batch_size": eval_bs,
+        "gradient_accumulation_steps": gradient_accumulation_steps,
+        "learning_rate": lr,
         "weight_decay": config.weight_decay,
         "optim": "adamw_torch",
         eval_key: "epoch",
@@ -213,6 +224,8 @@ def _build_training_arguments(
         "report_to": "none",
         "dataloader_pin_memory": cuda_active,
     }
+    if label_names is not None and "label_names" in ta_params:
+        kwargs["label_names"] = label_names
 
     # Transformers >=5.0 deprecates warmup_ratio in favor of warmup_steps; compute exact steps.
     if "warmup_steps" in ta_params:

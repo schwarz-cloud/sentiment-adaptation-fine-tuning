@@ -13,6 +13,7 @@ All three experimental conditions share identical data preprocessing, WordPiece 
 | **Experiment 1 (Baseline)** | `distilbert-base-uncased` | Frozen encoder (`eval()`, `requires_grad=False`) + attention-mask-weighted mean pooling + Scikit-learn `LogisticRegression(max_iter=1000, random_state=42)` | Linear probe only (`769`) |
 | **Experiment 2 (Distilled FT)** | `distilbert-base-uncased` | End-to-end supervised fine-tuning (`AdamW`, `lr=2e-5`, `weight_decay=0.01`, `warmup_ratio=0.1`, dynamic batch padding) | ~66.96M (100%) |
 | **Experiment 3 (Full FT)** | `bert-base-uncased` | End-to-end supervised fine-tuning (`AdamW`, `lr=2e-5`, `weight_decay=0.01`, `warmup_ratio=0.1`, dynamic batch padding) | ~109.48M (100%) |
+| **Experiment 4 (Decoder LLM + LoRA)** | `Qwen/Qwen2.5-1.5B` | Parameter-efficient LoRA (`r=16`, `alpha=32`, `dropout=0.05` on `q/k/v/o_proj`, `lr=1e-4`, `bs=8`, `grad_accum=2`) via standalone `run_qwen_experiment.py` | ~4.36M (~0.28%) |
 
 ### Methodological Safeguards
 - **Single-GPU Hardware Pinning**: `CUDA_VISIBLE_DEVICES="0"` and `HF_HUB_DISABLE_XET="1"` are pinned before importing PyTorch or Hugging Face `transformers`, preventing multi-GPU `DataParallel` splits on Kaggle `GPU T4 x2` instances from distorting wall-clock timing, per-device batch sizes, or peak VRAM telemetry.
@@ -28,7 +29,8 @@ All three experimental conditions share identical data preprocessing, WordPiece 
 ├── requirements.txt             # Pinned minimum package dependencies
 ├── .gitignore                   # Excludes outputs/, checkpoints, caches, and .venv/
 ├── README.md                    # Usage instructions for local, GitHub, and Kaggle workflows
-├── run_experiments.py           # CLI entry point orchestrating Phases 1–5
+├── run_experiments.py           # CLI entry point orchestrating Experiments 1–3 (Phases 1–5)
+├── run_qwen_experiment.py       # Standalone CLI runner for Experiment 4 (Qwen2.5-1.5B + LoRA)
 └── src/
     ├── __init__.py              # Early environment variable pinning
     ├── config.py                # ExperimentConfig dataclass, seeding, environment.json logger
@@ -55,8 +57,11 @@ python -m venv .venv
 # Install dependencies
 pip install -r requirements.txt
 
-# Run rapid end-to-end verification
+# Run rapid end-to-end verification (Experiments 1–3)
 python run_experiments.py --smoke_test --output_dir outputs_smoke
+
+# Run rapid verification for standalone Experiment 4 (Qwen2.5-1.5B + LoRA)
+python run_qwen_experiment.py --smoke_test --output_dir outputs_smoke_qwen
 ```
 
 ---
@@ -89,8 +94,13 @@ git push -u origin main
 ```
 
 ```python
-# Cell 2: Execute the full 3-epoch benchmark (automatically pins GPU 0 and enables fp16)
+# Cell 2A: Execute Experiments 1–3 (Baseline, DistilBERT FT, BERT-base FT)
 !python run_experiments.py --output_dir /kaggle/working/outputs
+```
+
+```python
+# Cell 2B (Standalone / Separate Session): Execute Experiment 4 ONLY (Qwen2.5-1.5B + LoRA)
+!python run_qwen_experiment.py --output_dir /kaggle/working/outputs_qwen
 ```
 
 ```python

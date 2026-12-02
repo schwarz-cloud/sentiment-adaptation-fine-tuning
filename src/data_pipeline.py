@@ -116,7 +116,7 @@ def _compute_split_stats(
     }
 
 
-def load_and_prepare_data(config: ExperimentConfig) -> PreparedSplits:
+def load_and_split_imdb(config: ExperimentConfig) -> PreparedSplits:
     """Load ``stanfordnlp/imdb``, clean HTML markup, perform 80/20 stratified split, and log stats.
 
     The original 25,000-example ``train`` split is partitioned via a stratified 80/20
@@ -252,3 +252,7 @@ def load_and_prepare_data(config: ExperimentConfig) -> PreparedSplits:
         test=active_test,
         stats=dataset_stats,
     )
+
+
+# Backward-compatible alias used by run_experiments.py (Experiments 1–3).
+load_and_prepare_data = load_and_split_imdb
