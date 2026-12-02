@@ -28,9 +28,42 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+import peft.import_utils as _peft_import_utils
 import torch
 import transformers
 from peft import LoraConfig, TaskType, get_peft_model
+
+
+def _guard_peft_optional_backends() -> None:
+    """Prevent incompatible preinstalled Kaggle/Colab packages (e.g. torchao 0.10) from crashing PEFT."""
+    for attr_name, submodule_path in (
+        ("is_torchao_available", "peft.tuners.lora.torchao"),
+        ("is_gptqmodel_available", "peft.tuners.lora.gptq"),
+    ):
+        orig_fn = getattr(_peft_import_utils, attr_name, None)
+        if orig_fn is None:
+            continue
+
+        def _make_safe(fn: Any) -> Any:
+            def _safe_check(*args: Any, **kwargs: Any) -> bool:
+                try:
+                    return bool(fn(*args, **kwargs))
+                except ImportError:
+                    return False
+
+            return _safe_check
+
+        safe_fn = _make_safe(orig_fn)
+        setattr(_peft_import_utils, attr_name, safe_fn)
+        try:
+            submod = __import__(submodule_path, fromlist=[attr_name])
+            if hasattr(submod, attr_name):
+                setattr(submod, attr_name, safe_fn)
+        except Exception:
+            pass
+
+
+_guard_peft_optional_backends()
 from sklearn.metrics import (
     accuracy_score,
     confusion_matrix,
